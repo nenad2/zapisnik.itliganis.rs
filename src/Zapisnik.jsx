@@ -261,7 +261,7 @@ function PlayerRow({ player, goals, cards, onUpdate, onGoal, onCard }) {
         hasRed ? "bg-red-950/30"
         : yellowCount >= 1 ? "bg-yellow-950/20"
         : playerGoalCount > 0 ? "bg-green-950/20"
-        : !player.played ? "opacity-40"
+        : player.played ? "bg-white/[0.03]"
         : ""
       }`}
     >
@@ -294,7 +294,11 @@ function PlayerRow({ player, goals, cards, onUpdate, onGoal, onCard }) {
         placeholder="Player name…"
         value={player.name}
         onChange={(e) => onUpdate({ ...player, name: e.target.value })}
-        className="flex-1 min-w-0 bg-gray-800 border border-gray-700 text-white text-xs rounded px-2 py-1.5 focus:outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500/30 transition-all placeholder-gray-600"
+        className={`flex-1 min-w-0 border text-white text-xs rounded px-2 py-1.5 focus:outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500/30 transition-all placeholder-gray-600 ${
+          player.played
+            ? "bg-gray-600/70 border-gray-500 font-semibold"
+            : "bg-gray-800 border-gray-700"
+        }`}
       />
 
       {/* Card badges (inline indicator) */}

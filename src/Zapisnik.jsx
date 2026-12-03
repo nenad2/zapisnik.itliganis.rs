@@ -248,8 +248,11 @@ function CardBadges({ yellowCount, hasRed }) {
 }
 
 // ── Single player row ─────────────────────────────────────────────────────────
-function PlayerRow({ player, goals, cards, onUpdate, onGoal, onCard }) {
+function PlayerRow({ player, goals, cards, penMisses = [], onUpdate, onGoal, onCard, onPenalty }) {
   const playerGoalCount = goals.filter((g) => g.playerId === player.id).length;
+  const playerPenCount =
+    goals.filter((g) => g.playerId === player.id && g.penalty).length +
+    penMisses.filter((m) => m.playerId === player.id).length;
   const playerCards = cards.filter((c) => c.playerId === player.id);
   const yellowCount = playerCards.filter((c) => c.type === "yellow").length;
   const hasRed = playerCards.some((c) => c.type === "red");
@@ -323,6 +326,25 @@ function PlayerRow({ player, goals, cards, onUpdate, onGoal, onCard }) {
         )}
       </button>
 
+      {/* Penalty button — pita: dat ili promašen */}
+      <button
+        onClick={() => onPenalty(player)}
+        disabled={isSuspended}
+        title={isSuspended ? "Igrač isključen (crveni karton)" : "Kazneni udarac"}
+        className={`shrink-0 relative w-7 h-7 rounded flex items-center justify-center text-xs font-black transition-all active:scale-95 ${
+          isSuspended
+            ? "opacity-30 cursor-not-allowed bg-gray-800 text-gray-600"
+            : "bg-sky-500/20 hover:bg-sky-400/40 border border-sky-500/50 hover:border-sky-400 text-sky-300"
+        }`}
+      >
+        P
+        {playerPenCount > 0 && (
+          <span className="absolute -top-1.5 -right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-sky-500 text-white text-[9px] leading-[14px] text-center">
+            {playerPenCount}
+          </span>
+        )}
+      </button>
+
       {/* Yellow card button */}
       <button
         onClick={() => onCard(player, "yellow")}
@@ -350,6 +372,45 @@ function PlayerRow({ player, goals, cards, onUpdate, onGoal, onCard }) {
       >
         <span className="inline-block w-3 h-4 rounded-sm bg-red-500" />
       </button>
+    </div>
+  );
+}
+
+// ── Penalty modal: dat / promašen kazneni udarac ─────────────────────────────
+function PenaltyModal({ player, teamName, onScored, onMissed, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="bg-gray-900 border border-gray-700 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-4 w-80 mx-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-12 h-12 rounded-full bg-sky-500/15 border border-sky-500/40 flex items-center justify-center text-sky-300 text-xl font-black">P</div>
+        <div className="text-center">
+          <h2 className="text-white font-black text-sm uppercase tracking-[0.15em] mb-1">Kazneni udarac</h2>
+          <p className="text-gray-300 text-sm font-semibold">
+            {player.num ? `#${player.num} ` : ""}{player.name || "Bez imena"}
+          </p>
+          {teamName && <p className="text-gray-500 text-[11px] uppercase tracking-widest mt-0.5">{teamName}</p>}
+        </div>
+        <div className="flex gap-3 w-full">
+          <button
+            onClick={onScored}
+            className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black transition-all active:scale-95"
+          >
+            ⚽ Dat
+          </button>
+          <button
+            onClick={onMissed}
+            className="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-black transition-all active:scale-95"
+          >
+            ✕ Promašen
+          </button>
+        </div>
+        <p className="text-[10px] text-gray-500 text-center -mt-1">Dat kazneni udarac se automatski računa kao gol.</p>
+        <button onClick={onClose} className="text-xs text-gray-500 hover:text-gray-300 transition-colors">
+          Odustani
+        </button>
+      </div>
     </div>
   );
 }
@@ -466,6 +527,7 @@ function GoalStrip({ goals, players, allPlayers, align = "left", onEdit, onDelet
               </span>
               <span className="text-gray-300 flex-1">
                 {num && <span className="text-white font-semibold">#{num} </span>}{name}
+                {g.penalty && <span className="ml-1 text-sky-300 text-[10px] font-bold">(P)</span>}
               </span>
               <div className={`flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity ${align === "right" ? "flex-row-reverse" : ""}`}>
                 <button
@@ -570,6 +632,82 @@ function CardStrip({ cards, players, allPlayers, align = "left", onEdit, onDelet
 }
 
 // ── Foul controls row ─────────────────────────────────────────────────────────
+// ── Promašeni kazneni udarci ─────────────────────────────────────────────────
+function PenMissStrip({ misses, players, align = "left", onDelete }) {
+  const [deletingIdx, setDeletingIdx] = useState(null);
+  if (misses.length === 0) return null;
+  return (
+    <>
+      <div className="space-y-1 mt-1">
+        {misses.map((m, i) => {
+          const player = players.find((p) => p.id === m.playerId);
+          const num = player?.num || m.snapNum || "";
+          const name = player?.name || m.snapName || "Unknown";
+          return (
+            <div key={i} className={`flex items-center gap-1.5 text-xs group ${align === "right" ? "flex-row-reverse" : ""}`}>
+              <span className="font-mono font-bold text-yellow-400 w-10 shrink-0 text-center bg-yellow-400/10 rounded px-1 py-0.5">
+                {m.clockMin}&apos;
+              </span>
+              <span className="text-gray-300 flex-1">
+                {num && <span className="text-white font-semibold">#{num} </span>}{name}
+                <span className="ml-1 text-red-400 text-[10px] font-bold">(P promašen)</span>
+              </span>
+              <button
+                onClick={() => setDeletingIdx(i)}
+                className="w-5 h-5 rounded bg-gray-700 hover:bg-red-600 text-gray-300 hover:text-white flex items-center justify-center transition-all text-[10px] opacity-0 group-hover:opacity-100"
+                title="Obriši"
+              >✕</button>
+            </div>
+          );
+        })}
+      </div>
+      {deletingIdx !== null && (
+        <DeleteConfirmModal
+          label={`Promašen penal u ${misses[deletingIdx].clockMin}' — ${misses[deletingIdx].snapNum ? `#${misses[deletingIdx].snapNum} ` : ""}${misses[deletingIdx].snapName || ""}`}
+          onConfirm={() => { onDelete(deletingIdx); setDeletingIdx(null); }}
+          onClose={() => setDeletingIdx(null)}
+        />
+      )}
+    </>
+  );
+}
+
+// ── Mobilna traka sa faulovima obe ekipe (prikazuje se samo na telefonu/tabletu)
+function MobileFoulSide({ label, fouls, foulsH1, side, onChange }) {
+  return (
+    <div className="flex flex-col items-center gap-1.5 min-w-0">
+      <div className="text-[10px] uppercase tracking-[0.15em] text-gray-400 truncate max-w-full">{label}</div>
+      <FoulIndicator count={fouls} />
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => onChange(side, -1)}
+          disabled={fouls === 0}
+          className="w-9 h-9 rounded-lg bg-gray-700 hover:bg-gray-600 disabled:opacity-30 disabled:cursor-not-allowed text-white text-lg font-bold flex items-center justify-center"
+        >−</button>
+        <span className="font-mono text-lg font-bold text-white w-8 text-center">{fouls}<span className="text-gray-600 text-xs">/8</span></span>
+        <button
+          onClick={() => onChange(side, 1)}
+          disabled={fouls >= 8}
+          className="w-9 h-9 rounded-lg bg-red-700 hover:bg-red-600 disabled:opacity-30 disabled:cursor-not-allowed text-white text-lg font-bold flex items-center justify-center"
+        >+</button>
+      </div>
+      {foulsH1 !== null && <div className="text-[10px] text-gray-500">1. pol: {foulsH1}/8</div>}
+    </div>
+  );
+}
+
+function MobileFoulBar({ homeTeam, awayTeam, homeFouls, awayFouls, homeFoulsH1, awayFoulsH1, onChange }) {
+  return (
+    <div className="lg:hidden lg:col-span-3 bg-gray-900 border-b border-gray-800 px-3 py-3">
+      <p className="text-[10px] uppercase tracking-[0.2em] text-gray-500 text-center mb-2">Fauli</p>
+      <div className="grid grid-cols-2 gap-3">
+        <MobileFoulSide label={homeTeam || "Home"} fouls={homeFouls} foulsH1={homeFoulsH1} side="home" onChange={onChange} />
+        <MobileFoulSide label={awayTeam || "Away"} fouls={awayFouls} foulsH1={awayFoulsH1} side="away" onChange={onChange} />
+      </div>
+    </div>
+  );
+}
+
 function FoulControls({ fouls, onChange, align = "left", foulsH1 = null }) {
   return (
     <div className={`flex flex-col gap-1 ${align === "right" ? "items-end" : "items-start"}`}>
@@ -786,6 +924,7 @@ function TeamPanel({
   onEditGoal, onDeleteGoal, onEditCard, onDeleteCard, onImportRoster,
   ligaTeams, leagueSelected, leagueLoading, selectedTeam, onSelectTeam,
   timeouts, onTimeout, onDeleteTimeout, half,
+  penMisses = [], onPenalty, onDeletePenMiss,
 }) {
   const isLeft = side === "home";
   const playedPlayers = players.filter((p) => p.played && (p.num || p.name));
@@ -819,8 +958,8 @@ function TeamPanel({
         />
       </div>
 
-      {/* Fouls */}
-      <div>
+      {/* Fouls — na telefonu su prebačeni na vrh (MobileFoulBar) */}
+      <div className="hidden lg:block">
         <p className={`text-[10px] uppercase tracking-[0.15em] text-gray-500 mb-1.5 ${isLeft ? "" : "text-right"}`}>
           Fauli
         </p>
@@ -907,9 +1046,11 @@ function TeamPanel({
                 player={p}
                 goals={goals}
                 cards={cards}
+                penMisses={penMisses}
                 onUpdate={onPlayerUpdate}
                 onGoal={() => onGoal(p)}
                 onCard={(player, type) => onCard(player, type)}
+                onPenalty={(player) => onPenalty(player)}
               />
             ))}
           {/* Dodaj igrača dinamički */}
@@ -937,6 +1078,21 @@ function TeamPanel({
             align={isLeft ? "left" : "right"}
             onEdit={onEditGoal}
             onDelete={onDeleteGoal}
+          />
+        </div>
+      )}
+
+      {/* Promašeni penali */}
+      {penMisses.length > 0 && (
+        <div>
+          <p className={`text-[10px] uppercase tracking-[0.15em] text-gray-500 mb-0.5 ${isLeft ? "" : "text-right"}`}>
+            Promašeni penali
+          </p>
+          <PenMissStrip
+            misses={penMisses}
+            players={players}
+            align={isLeft ? "left" : "right"}
+            onDelete={onDeletePenMiss}
           />
         </div>
       )}
@@ -1005,6 +1161,7 @@ function EditClockModal({ currentSecs, onSave, onClose }) {
 
 // ── Central match timeline ────────────────────────────────────────────────────
 function MatchTimeline({ homeGoals, awayGoals, homeCards, awayCards,
+  homePenMisses = [], awayPenMisses = [],
   homePlayers, awayPlayers, homeTeam, awayTeam }) {
 
   const allEvents = [
@@ -1012,7 +1169,9 @@ function MatchTimeline({ homeGoals, awayGoals, homeCards, awayCards,
     ...awayGoals.map((g) => ({ ...g, side: "away", eventType: "goal" })),
     ...homeCards.map((c) => ({ ...c, side: "home", eventType: "card" })),
     ...awayCards.map((c) => ({ ...c, side: "away", eventType: "card" })),
-  ].sort((a, b) => a.elapsedSecs - b.elapsedSecs);
+    ...homePenMisses.map((m) => ({ ...m, side: "home", eventType: "penmiss" })),
+    ...awayPenMisses.map((m) => ({ ...m, side: "away", eventType: "penmiss" })),
+  ].sort((a, b) => (a.half - b.half) || (a.elapsedSecs - b.elapsedSecs));
 
   if (allEvents.length === 0)
     return (
@@ -1045,7 +1204,31 @@ function MatchTimeline({ homeGoals, awayGoals, homeCards, awayCards,
               <span className="text-lg shrink-0">⚽</span>
               <div className="flex-1 min-w-0">
                 <div className={`text-[10px] font-bold uppercase tracking-widest ${isHome ? "text-blue-400" : "text-orange-400"}`}>{teamName.toUpperCase()}</div>
-                <div className="text-white text-xs font-semibold truncate">{num && `#${num} `}{name}</div>
+                <div className="text-white text-xs font-semibold truncate">
+                  {num && `#${num} `}{name}
+                  {ev.penalty && <span className="ml-1 text-sky-300 text-[10px] font-bold">(P)</span>}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        if (ev.eventType === "penmiss") {
+          return (
+            <div key={i} className={`flex items-center gap-2 px-3 py-2 rounded-lg ${
+              isHome ? "bg-blue-950/40 border border-blue-900/40" : "bg-orange-950/40 border border-orange-900/30"
+            }`}>
+              <span className="text-yellow-400 font-mono font-bold text-xs w-9 shrink-0 text-right">{ev.clockMin}&apos;</span>
+              <span className={`text-[9px] font-bold px-1 rounded ${ev.half === 2 ? "bg-orange-900/60 text-orange-400" : "bg-blue-900/60 text-blue-400"}`}>
+                {ev.half === 2 ? "P2" : "P1"}
+              </span>
+              <span className="w-5 h-5 shrink-0 rounded bg-red-500/20 border border-red-500/50 text-red-300 text-[10px] font-black flex items-center justify-center">P</span>
+              <div className="flex-1 min-w-0">
+                <div className={`text-[10px] font-bold uppercase tracking-widest ${isHome ? "text-blue-400" : "text-orange-400"}`}>{teamName.toUpperCase()}</div>
+                <div className="text-white text-xs font-semibold truncate">
+                  {num && `#${num} `}{name}
+                  <span className="ml-1 text-red-400 text-[10px] font-bold">promašen penal</span>
+                </div>
               </div>
             </div>
           );
@@ -1082,7 +1265,8 @@ function MatchTimeline({ homeGoals, awayGoals, homeCards, awayCards,
 async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
   homeGoals, awayGoals, homeCards, awayCards,
   homeFouls, awayFouls, homeFoulsH1, awayFoulsH1,
-  homeTimeouts, awayTimeouts, matchMvp }) {
+  homeTimeouts, awayTimeouts, matchMvp,
+  homePenMisses = [], awayPenMisses = [], leagueId = "" }) {
 
   // Učitaj jsPDF
   const JsPDF = await new Promise((resolve, reject) => {
@@ -1167,7 +1351,7 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
         doc.text("–", x + w - 36, y + 0.5);
       }
       // golovi
-      const goalStr = gc.map(g => `${g.clockMin}'`).join(" ");
+      const goalStr = gc.map(g => `${g.clockMin}'${g.penalty ? "P" : ""}`).join(" ");
       if (goalStr) { doc.setTextColor(20, 140, 60); doc.setFont("helvetica", "bold"); doc.text(goalStr, x + w - 22, y + 0.5); }
       // kartoni
       doc.setFont("helvetica", "normal");
@@ -1180,11 +1364,12 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
     return y;
   };
 
-  const eventsSection = (x, w, goals, cards, players, startY) => {
+  const eventsSection = (x, w, goals, cards, players, startY, penMisses = []) => {
     let y = startY;
     const all = [
       ...goals.map(g => ({ ...g, etype: "goal" })),
       ...cards.map(c => ({ ...c, etype: "card" })),
+      ...penMisses.map(m => ({ ...m, etype: "penmiss" })),
     ].sort((a, b) => (a.half - b.half) || a.elapsedSecs - b.elapsedSecs);
     if (!all.length) return y;
     doc.setDrawColor(200, 200, 200);
@@ -1212,7 +1397,10 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
       doc.setFont("helvetica", "normal");
       if (ev.etype === "goal") {
         doc.setTextColor(20, 140, 60);
-        doc.text(`${ev.clockMin}' G  ${num}${name}`, x, y);
+        doc.text(`${ev.clockMin}' ${ev.penalty ? "G (penal)" : "G"}  ${num}${name}`, x, y);
+      } else if (ev.etype === "penmiss") {
+        doc.setTextColor(200, 60, 60);
+        doc.text(`${ev.clockMin}' PENAL PROMASEN  ${num}${name}`, x, y);
       } else {
         const isRed = ev.type === "red";
         doc.setTextColor(isRed ? 220 : 160, isRed ? 38 : 120, isRed ? 38 : 0);
@@ -1221,6 +1409,16 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
       }
       y += 4;
     });
+    // Kratak zbir kaznenih udaraca za ekipu
+    const penScored = goals.filter(g => g.penalty).length;
+    if (penScored || penMisses.length) {
+      y += 1;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7);
+      doc.setTextColor(60, 60, 60);
+      doc.text(`Kazneni udarci: dat ${penScored}, promasen ${penMisses.length}`, x, y);
+      y += 4;
+    }
     return y;
   };
 
@@ -1283,13 +1481,13 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
   yLeft = sectionHeader(col1, colW, homeTeam, yLeft);
   yLeft = tableHeader(col1, colW, yLeft);
   yLeft = playerRows(col1, colW, homePlayers, homeGoals, homeCards, yLeft);
-  yLeft = eventsSection(col1, colW, homeGoals, homeCards, homePlayers, yLeft + 3);
+  yLeft = eventsSection(col1, colW, homeGoals, homeCards, homePlayers, yLeft + 3, homePenMisses);
 
   // Away header
   yRight = sectionHeader(col2, colW, awayTeam, yRight);
   yRight = tableHeader(col2, colW, yRight);
   yRight = playerRows(col2, colW, awayPlayers, awayGoals, awayCards, yRight);
-  yRight = eventsSection(col2, colW, awayGoals, awayCards, awayPlayers, yRight + 3);
+  yRight = eventsSection(col2, colW, awayGoals, awayCards, awayPlayers, yRight + 3, awayPenMisses);
 
   // ── MVP
   const allPlayers = [
@@ -1325,16 +1523,23 @@ async function generatePDF({ homeTeam, awayTeam, homePlayers, awayPlayers,
   doc.setFontSize(7);
   doc.setTextColor(160, 160, 160);
   doc.text("IT LIGA++ NIS · Automatski generisano", W / 2, finalY + 4, { align: "center" });
+  if ([...homeGoals, ...awayGoals].some(g => g.penalty) || homePenMisses.length || awayPenMisses.length) {
+    doc.setFontSize(6.5);
+    doc.text("P uz minut gola = gol iz kaznenog udarca", W / 2, finalY + 8, { align: "center" });
+  }
 
   const safeHome = lat(homeTeam).replace(/\s+/g, "-").toLowerCase();
   const safeAway = lat(awayTeam).replace(/\s+/g, "-").toLowerCase();
-  doc.save(`itliga-${safeHome}-vs-${safeAway}.pdf`);
+  // MINIFUDBAL NIŠ: naziv fajla su samo imena ekipa; IT LIGA: sa prefiksom "itliga-"
+  const prefix = leagueId === "mini" ? "" : "itliga-";
+  doc.save(`${prefix}${safeHome}-vs-${safeAway}.pdf`);
 }
 
 // ── Match Close Modal (zaključi meč + QR za potvrdu) ─────────────────────────
 function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
   homeCards, awayCards, homePlayers, awayPlayers, homeFouls, awayFouls,
   homeFoulsH1, awayFoulsH1, matchMvp, matchDbId,
+  homePenMisses = [], awayPenMisses = [],
   onClose, onConfirm }) {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
@@ -1347,8 +1552,15 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
     goals.map((g) => {
       const p = players.find((pl) => pl.id === g.playerId);
       const n = p?.num || g.snapNum;
-      return `${g.clockMin}' ${n ? `#${n} ` : ""}${p?.name || g.snapName || "?"}`;
+      return `${g.clockMin}' ${n ? `#${n} ` : ""}${p?.name || g.snapName || "?"}${g.penalty ? " (P)" : ""}`;
     }).join(", ") || "—";
+
+  const formatPenMisses = (misses, players) =>
+    misses.map((m) => {
+      const p = players.find((pl) => pl.id === m.playerId);
+      const n = p?.num || m.snapNum;
+      return `${m.clockMin}' ${n ? `#${n} ` : ""}${p?.name || m.snapName || "?"}`;
+    }).join(", ");
 
   const formatCards = (cards, players) =>
     cards.map((c) => {
@@ -1374,6 +1586,8 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
         awayGoals,
         homeCards,
         awayCards,
+        homePenMisses,
+        awayPenMisses,
       };
 
       const supabasePayload = {
@@ -1409,7 +1623,10 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
           homeTeam, awayTeam,
           homeScore: homeGoals.length,
           awayScore: awayGoals.length,
-          goalsDetail: `${homeTeam}: ${formatGoals(homeGoals, homePlayers)} | ${awayTeam}: ${formatGoals(awayGoals, awayPlayers)}`,
+          goalsDetail: `${homeTeam}: ${formatGoals(homeGoals, homePlayers)} | ${awayTeam}: ${formatGoals(awayGoals, awayPlayers)}` +
+            ((homePenMisses.length || awayPenMisses.length)
+              ? ` || Promašeni penali — ${homeTeam}: ${formatPenMisses(homePenMisses, homePlayers) || "—"} | ${awayTeam}: ${formatPenMisses(awayPenMisses, awayPlayers) || "—"}`
+              : ""),
           cardsDetail: `${homeTeam}: ${formatCards(homeCards, homePlayers)} | ${awayTeam}: ${formatCards(awayCards, awayPlayers)}`,
           homeFouls, awayFouls, status: "Zaključan", matchLabel,
         }),
@@ -1819,7 +2036,7 @@ function HistoryPage({ onBack }) {
                           <span className="text-gray-600 w-5 text-center font-mono text-[10px]">{p.num || "–"}</span>
                           <span className={`flex-1 ${pg.length ? "text-white font-semibold" : "text-gray-400"}`}>{p.name || "–"}</span>
                           {pg.map((g, gi) => (
-                            <span key={gi} className="text-emerald-400 text-[10px]">⚽{g.clockMin}'</span>
+                            <span key={gi} className="text-emerald-400 text-[10px]">⚽{g.clockMin}'{g.penalty ? " (P)" : ""}</span>
                           ))}
                           {pc.map((c, ci) => (
                             <span key={ci} className={`text-[10px] font-bold ${c.type === "red" ? "text-red-400" : "text-yellow-400"}`}>
@@ -1871,6 +2088,9 @@ export default function Zapisnik() {
   const [awayGoals, setAwayGoals] = useState(s?.awayGoals ?? []);
   const [homeCards, setHomeCards] = useState(s?.homeCards ?? []);
   const [awayCards, setAwayCards] = useState(s?.awayCards ?? []);
+  const [homePenMisses, setHomePenMisses] = useState(s?.homePenMisses ?? []);
+  const [awayPenMisses, setAwayPenMisses] = useState(s?.awayPenMisses ?? []);
+  const [penaltyFor, setPenaltyFor] = useState(null); // { side, player }
   const [homeFouls, setHomeFouls] = useState(s?.homeFouls ?? 0);
   const [awayFouls, setAwayFouls] = useState(s?.awayFouls ?? 0);
   const [homeFoulsH1, setHomeFoulsH1] = useState(s?.homeFoulsH1 ?? null);
@@ -1943,10 +2163,12 @@ export default function Zapisnik() {
       secs, half, halfDuration, homeTeam, awayTeam, homePlayers, awayPlayers,
       homeGoals, awayGoals, homeCards, awayCards, homeFouls, awayFouls,
       homeFoulsH1, awayFoulsH1, homeTimeouts, awayTimeouts, halfSnapshot, matchMvp, matchLocked, matchDbId,
+      homePenMisses, awayPenMisses,
     });
   }, [secs, half, halfDuration, homeTeam, awayTeam, homePlayers, awayPlayers,
       homeGoals, awayGoals, homeCards, awayCards, homeFouls, awayFouls,
-      homeFoulsH1, awayFoulsH1, homeTimeouts, awayTimeouts, halfSnapshot, matchMvp, matchLocked, matchDbId]);
+      homeFoulsH1, awayFoulsH1, homeTimeouts, awayTimeouts, halfSnapshot, matchMvp, matchLocked, matchDbId,
+      homePenMisses, awayPenMisses]);
 
   // Hide "restored" message after a few seconds
   useEffect(() => {
@@ -2005,7 +2227,7 @@ export default function Zapisnik() {
 
 
   // Goal recording
-  const recordGoal = useCallback((side, player) => {
+  const recordGoal = useCallback((side, player, extra = {}) => {
     const elapsed = halfDurationRef.current - secsRef.current;
     const minuteInHalf = Math.ceil(elapsed / 60) || 1;
     const cumulativeMin = halfRef.current === 1
@@ -2019,10 +2241,35 @@ export default function Zapisnik() {
       half: halfRef.current,
       elapsedSecs: elapsed,
       ts: Date.now(),
+      ...extra,
     };
     if (side === "home") setHomeGoals((g) => [...g, entry]);
     else setAwayGoals((g) => [...g, entry]);
   }, []);
+
+  // Kazneni udarac — dat (= gol sa oznakom penal) ili promašen
+  const recordPenalty = (side, player, scored) => {
+    if (scored) {
+      recordGoal(side, player, { penalty: true });
+    } else {
+      const elapsed = halfDurationRef.current - secsRef.current;
+      const minuteInHalf = Math.ceil(elapsed / 60) || 1;
+      const cumulativeMin = halfRef.current === 1
+        ? minuteInHalf
+        : Math.floor(halfDurationRef.current / 60) + minuteInHalf;
+      const entry = {
+        playerId: player.id, snapNum: player.num, snapName: player.name,
+        clockMin: cumulativeMin, half: halfRef.current, elapsedSecs: elapsed, ts: Date.now(),
+      };
+      if (side === "home") setHomePenMisses((m) => [...m, entry]);
+      else setAwayPenMisses((m) => [...m, entry]);
+    }
+    setPenaltyFor(null);
+  };
+  const deletePenMiss = (side, idx) => {
+    if (side === "home") setHomePenMisses((m) => m.filter((_, i) => i !== idx));
+    else setAwayPenMisses((m) => m.filter((_, i) => i !== idx));
+  };
 
   // Card recording — auto red if 2nd yellow
   const recordCard = useCallback((side, player, type) => {
@@ -2131,6 +2378,7 @@ export default function Zapisnik() {
   const hasSecondHalfEvents =
     homeGoals.some((g) => g.half === 2) || awayGoals.some((g) => g.half === 2) ||
     homeCards.some((c) => c.half === 2) || awayCards.some((c) => c.half === 2) ||
+    homePenMisses.some((m) => m.half === 2) || awayPenMisses.some((m) => m.half === 2) ||
     !!homeTimeouts.h2 || !!awayTimeouts.h2;
   const canUndoSecondHalf = half === 2 && !!halfSnapshot && !hasSecondHalfEvents;
 
@@ -2176,6 +2424,8 @@ export default function Zapisnik() {
         homeGoals, awayGoals, homeCards, awayCards,
         homeFouls, awayFouls, homeFoulsH1, awayFoulsH1,
         homeTimeouts, awayTimeouts, matchMvp,
+        homePenMisses, awayPenMisses,
+        leagueId: selectedLeague,
       });
       setPdfMsg("Downloaded ✓");
       setTimeout(() => setPdfMsg(""), 3000);
@@ -2200,6 +2450,8 @@ export default function Zapisnik() {
     setAwayGoals([]);
     setHomeCards([]);
     setAwayCards([]);
+    setHomePenMisses([]);
+    setAwayPenMisses([]);
     setHomeFouls(0);
     setAwayFouls(0);
     setHomeFoulsH1(null);
@@ -2251,6 +2503,7 @@ export default function Zapisnik() {
     const state = {
       secs, half, homeTeam, awayTeam, homePlayers, awayPlayers,
       homeGoals, awayGoals, homeCards, awayCards, homeFouls, awayFouls,
+      homePenMisses, awayPenMisses,
       exportedAt: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
@@ -2285,6 +2538,8 @@ export default function Zapisnik() {
         setAwayGoals(data.awayGoals ?? []);
         setHomeCards(data.homeCards ?? []);
         setAwayCards(data.awayCards ?? []);
+        setHomePenMisses(data.homePenMisses ?? []);
+        setAwayPenMisses(data.awayPenMisses ?? []);
         setHomeFouls(data.homeFouls ?? 0);
         setAwayFouls(data.awayFouls ?? 0);
         setRestoredMsg("Meč učitan iz fajla");
@@ -2489,6 +2744,17 @@ export default function Zapisnik() {
           </div>
         </div>
 
+        {/* Fauli obe ekipe na vrhu — samo na telefonu/tabletu */}
+        <MobileFoulBar
+          homeTeam={homeTeam}
+          awayTeam={awayTeam}
+          homeFouls={homeFouls}
+          awayFouls={awayFouls}
+          homeFoulsH1={homeFoulsH1}
+          awayFoulsH1={awayFoulsH1}
+          onChange={changeFoul}
+        />
+
         {/* Izbor lige — samo jedna može biti aktivna, važi za obe ekipe */}
         <div className="lg:col-span-3 bg-gray-900/60 border-b border-gray-800 px-4 py-3 flex flex-col items-center gap-2">
           <p className="text-[10px] uppercase tracking-[0.2em] text-gray-500">Liga</p>
@@ -2545,6 +2811,9 @@ export default function Zapisnik() {
             onPlayerUpdate={(p) => updatePlayer("home", p)}
             onGoal={(p) => recordGoal("home", p)}
             onCard={(p, t) => recordCard("home", p, t)}
+            onPenalty={(p) => setPenaltyFor({ side: "home", player: p })}
+            penMisses={homePenMisses}
+            onDeletePenMiss={(idx) => deletePenMiss("home", idx)}
             fouls={homeFouls}
             onFoulChange={(d) => changeFoul("home", d)}
             foulsH1={homeFoulsH1}
@@ -2577,6 +2846,8 @@ export default function Zapisnik() {
             awayGoals={awayGoals}
             homeCards={homeCards}
             awayCards={awayCards}
+            homePenMisses={homePenMisses}
+            awayPenMisses={awayPenMisses}
             homePlayers={homePlayers}
             awayPlayers={awayPlayers}
             homeTeam={homeTeam}
@@ -2687,6 +2958,9 @@ export default function Zapisnik() {
             onPlayerUpdate={(p) => updatePlayer("away", p)}
             onGoal={(p) => recordGoal("away", p)}
             onCard={(p, t) => recordCard("away", p, t)}
+            onPenalty={(p) => setPenaltyFor({ side: "away", player: p })}
+            penMisses={awayPenMisses}
+            onDeletePenMiss={(idx) => deletePenMiss("away", idx)}
             fouls={awayFouls}
             onFoulChange={(d) => changeFoul("away", d)}
             foulsH1={awayFoulsH1}
@@ -2811,9 +3085,22 @@ export default function Zapisnik() {
         </div>
       )}
 
+      {/* Kazneni udarac — dat / promašen */}
+      {penaltyFor && (
+        <PenaltyModal
+          player={penaltyFor.player}
+          teamName={penaltyFor.side === "home" ? homeTeam : awayTeam}
+          onScored={() => recordPenalty(penaltyFor.side, penaltyFor.player, true)}
+          onMissed={() => recordPenalty(penaltyFor.side, penaltyFor.player, false)}
+          onClose={() => setPenaltyFor(null)}
+        />
+      )}
+
       {/* Match Close Modal */}
       {showMatchClose && (
         <MatchCloseModal
+          homePenMisses={homePenMisses}
+          awayPenMisses={awayPenMisses}
           homeTeam={homeTeam}
           awayTeam={awayTeam}
           homeGoals={homeGoals}

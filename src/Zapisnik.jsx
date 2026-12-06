@@ -2734,17 +2734,23 @@ export default function Zapisnik() {
           </div>
 
           {/* Live score */}
-          <div className="flex items-center gap-6 mt-4">
-            <div className="text-right">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-gray-400 mb-0.5 truncate max-w-28">{homeTeam}</div>
-              <div className="font-black tabular-nums text-white" style={{ fontSize: "clamp(2rem, 6vw, 4rem)" }}>
+          {/* Dve kolone iste širine + crtica u sredini → rezultat je uvek centriran.
+              Duža imena ekipa prelaze u drugi red (najviše 2 reda), umesto da pomeraju rezultat. */}
+          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-x-4 sm:gap-x-6 mt-4 w-full max-w-md">
+            <div className="flex flex-col items-end text-right min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.15em] text-gray-400 mb-1 leading-tight break-words line-clamp-2 max-w-full">
+                {homeTeam}
+              </div>
+              <div className="font-black tabular-nums text-white leading-none" style={{ fontSize: "clamp(2.5rem, 6vw, 4rem)" }}>
                 {homeGoals.length}
               </div>
             </div>
-            <div className="text-gray-600 font-bold text-3xl pb-1">–</div>
-            <div className="text-left">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-gray-400 mb-0.5 truncate max-w-28">{awayTeam}</div>
-              <div className="font-black tabular-nums text-white" style={{ fontSize: "clamp(2rem, 6vw, 4rem)" }}>
+            <div className="text-gray-600 font-bold text-3xl leading-none pb-[0.35em]">–</div>
+            <div className="flex flex-col items-start text-left min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.15em] text-gray-400 mb-1 leading-tight break-words line-clamp-2 max-w-full">
+                {awayTeam}
+              </div>
+              <div className="font-black tabular-nums text-white leading-none" style={{ fontSize: "clamp(2.5rem, 6vw, 4rem)" }}>
                 {awayGoals.length}
               </div>
             </div>

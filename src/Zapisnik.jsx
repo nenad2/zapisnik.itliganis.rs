@@ -71,9 +71,10 @@ function clearMatchFromStorage() {
 // ── Lige — javno dostupni Excel / Google Sheets fajlovi ───────────────────────
 // Ovde zalepi linkove (Google Drive "Svi koji imaju link" ili Google Sheets).
 // Svaki sheet u fajlu = jedna ekipa, prva kolona = ime i prezime igrača.
+// halfMin = trajanje jednog poluvremena (u minutima) za tu ligu
 const LEAGUES = [
-  { id: "it",   label: "IT LIGA",        url: "https://docs.google.com/spreadsheets/d/1D_UQU68LGi-cge2TMulChmRFIipR6ba-7y54a0-2m_A/edit?usp=sharing" },
-  { id: "mini", label: "MINIFUDBAL NIŠ", url: "https://docs.google.com/spreadsheets/d/17kBznsiorbOFmJ7kwuHOGj7c4LOIL2rXXPbfsWnhIYE/edit?usp=drive_link" },
+  { id: "it",   label: "IT LIGA",        halfMin: 20, url: "https://docs.google.com/spreadsheets/d/1D_UQU68LGi-cge2TMulChmRFIipR6ba-7y54a0-2m_A/edit?usp=sharing" },
+  { id: "mini", label: "MINIFUDBAL NIŠ", halfMin: 25, url: "https://docs.google.com/spreadsheets/d/17kBznsiorbOFmJ7kwuHOGj7c4LOIL2rXXPbfsWnhIYE/edit?usp=drive_link" },
 ];
 
 // ── Pamćenje u browseru: izabrana liga + keš ekipa po ligi ─────────────────────
@@ -191,6 +192,10 @@ async function supabaseUpdate(table, id, data) {
 
 // ── Constants & helpers ───────────────────────────────────────────────────────
 const DEFAULT_HALF_SECS = 20 * 60;
+const leagueHalfSecs = (id) => {
+  const lg = LEAGUES.find((l) => l.id === id);
+  return lg?.halfMin ? lg.halfMin * 60 : DEFAULT_HALF_SECS;
+};
 const ROSTER_SIZE = 15;
 const HALF_LABELS = ["1. Poluvreme", "2. Poluvreme"];
 const pad2 = (n) => String(Math.max(0, n)).padStart(2, "0");
@@ -2072,8 +2077,8 @@ export default function Zapisnik() {
   const [matchDbId, setMatchDbId] = useState(s?.matchDbId ?? null);
 
   const [running, setRunning] = useState(false);
-  const [secs, setSecs] = useState(s?.secs ?? DEFAULT_HALF_SECS);
-  const [halfDuration, setHalfDuration] = useState(s?.halfDuration ?? DEFAULT_HALF_SECS);
+  const [secs, setSecs] = useState(s?.secs ?? leagueHalfSecs(loadSelectedLeague()));
+  const [halfDuration, setHalfDuration] = useState(s?.halfDuration ?? leagueHalfSecs(loadSelectedLeague()));
   const [showEditClock, setShowEditClock] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfMsg, setPdfMsg] = useState("");
@@ -2138,7 +2143,19 @@ export default function Zapisnik() {
     return () => { cancelled = true; };
   }, [selectedLeague, leagueRefreshTick]);
 
+  // Postavi trajanje poluvremena prema ligi (IT LIGA 20 min, MINIFUDBAL 25 min).
+  // Menja se samo dok meč nije počeo (1. poluvreme, sat nije pokretan), da se ne
+  // poremeti vreme utakmice koja je u toku.
+  const applyLeagueDuration = (id) => {
+    const target = leagueHalfSecs(id);
+    const notStarted = !running && half === 1 && secs === halfDuration;
+    if (!notStarted || target === halfDuration) return;
+    setHalfDuration(target);
+    setSecs(target);
+  };
+
   const chooseLeague = (id) => {
+    applyLeagueDuration(id);
     if (id === selectedLeague) return;
     saveSelectedLeague(id);
     setSelectedLeague(id);
@@ -2440,8 +2457,8 @@ export default function Zapisnik() {
 
   const handleNewMatch = () => {
     setRunning(false);
-    setSecs(DEFAULT_HALF_SECS);
-    setHalfDuration(DEFAULT_HALF_SECS);
+    setSecs(leagueHalfSecs(selectedLeague));
+    setHalfDuration(leagueHalfSecs(selectedLeague));
     setHomeTeam("");
     setAwayTeam("");
     setHomePlayers(initRoster(ROSTER_SIZE));
@@ -2473,6 +2490,7 @@ export default function Zapisnik() {
   // When a team is selected from dropdown — set name + load players
   const handleSelectTeam = (side, teamName, players) => {
     if (!teamName) return;
+    applyLeagueDuration(selectedLeague);
     const padded = players.length >= ROSTER_SIZE
       ? players
       : [...players, ...initRoster(ROSTER_SIZE - players.length)];

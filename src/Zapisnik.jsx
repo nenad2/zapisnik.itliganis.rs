@@ -142,48 +142,32 @@ function fileToBase64(file) {
 // ── App config ────────────────────────────────────────────────────────────────
 const SHEETS_WEBHOOK = "https://script.google.com/macros/s/AKfycbxJjpC29FS4PUCPZRPCN30g8xyB_ddANbm0h12xyvxlJha7bWaiPa27PznZLdzGCNen/exec";
 const CONFIRM_FORM_URL = "https://forms.gle/eGHbncnZQ7nZWbaU7";
-const SUPABASE_URL = "https://ygkimzcbxdufthylhojs.supabase.co";
-const SUPABASE_KEY = "sb_publishable_2bBUQ9RCCPNRwqiopCBkbA_ovfkyaPW";
+// ── Baza (Netlify funkcija + Netlify Blobs) ───────────────────────────────────
+const API_URL = "/api/mecevi";
 
-// ── Supabase helper ───────────────────────────────────────────────────────────
-async function supabaseInsert(table, data) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+async function dbInsert(data) {
+  const res = await fetch(API_URL, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "apikey": SUPABASE_KEY,
-      "Authorization": `Bearer ${SUPABASE_KEY}`,
-      "Prefer": "return=representation",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Supabase greška: ${err}`);
+    throw new Error(`Greška baze: ${err}`);
   }
   return res.json();
 }
 
-async function supabaseFetch(table, params = "") {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${params}`, {
-    headers: {
-      "apikey": SUPABASE_KEY,
-      "Authorization": `Bearer ${SUPABASE_KEY}`,
-    },
-  });
+async function dbFetch(limit = 100) {
+  const res = await fetch(`${API_URL}?limit=${limit}`);
   if (!res.ok) throw new Error("Greška pri učitavanju iz baze");
   return res.json();
 }
 
-async function supabaseUpdate(table, id, data) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
+async function dbUpdate(id, data) {
+  const res = await fetch(`${API_URL}?id=${encodeURIComponent(id)}`, {
     method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      "apikey": SUPABASE_KEY,
-      "Authorization": `Bearer ${SUPABASE_KEY}`,
-      "Prefer": "return=representation",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
   if (!res.ok) throw new Error("Greška pri ažuriranju u bazi");
@@ -1583,7 +1567,7 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
       const allPlayers = [...homePlayers, ...awayPlayers];
       const mvpPlayer = allPlayers.find(p => p.id === matchMvp);
 
-      // Pripremi detalje za Supabase
+      // Pripremi detalje za bazu
       const detalji = {
         homePlayers: homePlayers.filter(p => p.num || p.name),
         awayPlayers: awayPlayers.filter(p => p.num || p.name),
@@ -1595,7 +1579,7 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
         awayPenMisses,
       };
 
-      const supabasePayload = {
+      const dbPayload = {
         home_tim: homeTeam,
         away_tim: awayTeam,
         home_golovi: homeGoals.length,
@@ -1609,12 +1593,12 @@ function MatchCloseModal({ homeTeam, awayTeam, homeGoals, awayGoals,
         status: "zakljucan",
       };
 
-      // Sačuvaj ili ažuriraj u Supabase
+      // Sačuvaj ili ažuriraj u bazi
       let savedId = dbId;
       if (dbId) {
-        await supabaseUpdate("mecevi", dbId, supabasePayload);
+        await dbUpdate(dbId, dbPayload);
       } else {
-        const result = await supabaseInsert("mecevi", supabasePayload);
+        const result = await dbInsert(dbPayload);
         savedId = result[0]?.id;
         setDbId(savedId);
       }
@@ -1919,7 +1903,7 @@ function HistoryPage({ onBack }) {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    supabaseFetch("mecevi", "order=datum.desc&limit=100")
+    dbFetch(100)
       .then((data) => { setMecevi(data); setLoading(false); })
       .catch((e) => { setError(e.message); setLoading(false); });
   }, []);

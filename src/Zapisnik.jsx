@@ -174,6 +174,25 @@ async function dbUpdate(id, data) {
   return res.json();
 }
 
+// Admin akcije (brisanje / ispravka iz istorije) traže lozinku
+const ADMIN_PW_KEY = "zapisnik-admin-pw";
+const loadAdminPw = () => { try { return sessionStorage.getItem(ADMIN_PW_KEY) || ""; } catch { return ""; } };
+const saveAdminPw = (pw) => { try { sessionStorage.setItem(ADMIN_PW_KEY, pw); } catch { /* nedostupno */ } };
+
+async function dbAdminRequest(method, id, password, data) {
+  const res = await fetch(`${API_URL}?id=${encodeURIComponent(id)}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Password": encodeURIComponent(password),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Greška (${res.status})`);
+  return body;
+}
+
 // ── Constants & helpers ───────────────────────────────────────────────────────
 const DEFAULT_HALF_SECS = 20 * 60;
 const leagueHalfSecs = (id) => {
@@ -1895,12 +1914,209 @@ function HelpPage({ onBack }) {
 }
 
 // ── History Page ──────────────────────────────────────────────────────────────
+// ── Admin: ispravka / brisanje meča iz istorije ──────────────────────────────
+const EDIT_FIELDS = [
+  ["home_tim", "Domaćin", "text"], ["away_tim", "Gost", "text"],
+  ["home_golovi", "Golovi domaćin", "number"], ["away_golovi", "Golovi gost", "number"],
+  ["home_fauli_p1", "Fauli domaćin P1", "number"], ["home_fauli_p2", "Fauli domaćin P2", "number"],
+  ["away_fauli_p1", "Fauli gost P1", "number"], ["away_fauli_p2", "Fauli gost P2", "number"],
+  ["mvp", "MVP", "text"],
+];
+
+function MatchAdminModal({ match, mode, onDone, onClose }) {
+  const [password, setPassword] = useState(loadAdminPw);
+  const [form, setForm] = useState(() =>
+    Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, match[k] ?? ""])));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const isDelete = mode === "delete";
+
+  // Golovi po timu — mogu da se menjaju strelac, minut, poluvreme; dodaju i brišu
+  const det = match.detalji || {};
+  const teamPlayers = {
+    home: (det.homePlayers || []).filter((p) => p.name || p.num),
+    away: (det.awayPlayers || []).filter((p) => p.name || p.num),
+  };
+  const [goals, setGoals] = useState(() => ({
+    home: (det.homeGoals || []).map((g) => ({ ...g })),
+    away: (det.awayGoals || []).map((g) => ({ ...g })),
+  }));
+
+  const changeGoals = (side, fn) => {
+    setGoals((prev) => {
+      const next = { ...prev, [side]: fn(prev[side]) };
+      setForm((f) => ({ ...f, [`${side}_golovi`]: next[side].length }));
+      return next;
+    });
+  };
+  const updateGoal = (side, idx, patch) =>
+    changeGoals(side, (list) => list.map((g, i) => (i === idx ? { ...g, ...patch } : g)));
+  const setScorer = (side, idx, playerId) => {
+    const pl = teamPlayers[side].find((p) => p.id === playerId);
+    updateGoal(side, idx, { playerId, snapName: pl?.name || "", snapNum: pl?.num || "" });
+  };
+  const addGoal = (side) => {
+    const pl = teamPlayers[side][0];
+    changeGoals(side, (list) => [...list, {
+      ts: Date.now(), half: 1, clockMin: "", elapsedSecs: 0,
+      playerId: pl?.id || "", snapName: pl?.name || "", snapNum: pl?.num || "",
+    }]);
+  };
+  const removeGoal = (side, idx) => changeGoals(side, (list) => list.filter((_, i) => i !== idx));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!password) { setErr("Unesi lozinku"); return; }
+    setBusy(true); setErr("");
+    try {
+      if (isDelete) {
+        await dbAdminRequest("DELETE", match.id, password);
+        saveAdminPw(password);
+        onDone({ deleted: match.id });
+      } else {
+        const clean = (list) => list
+          .map((g) => ({ ...g, clockMin: parseInt(g.clockMin, 10), half: Number(g.half) === 2 ? 2 : 1 }))
+          .sort((a, b) => a.half - b.half || a.clockMin - b.clockMin);
+        const all = [...goals.home, ...goals.away];
+        if (all.some((g) => !g.playerId)) throw new Error("Svaki gol mora da ima strelca");
+        if (all.some((g) => !(parseInt(g.clockMin, 10) >= 0))) throw new Error("Svaki gol mora da ima minut");
+        const data = Object.fromEntries(EDIT_FIELDS.map(([k, , t]) => [
+          k, t === "number" ? Math.max(0, parseInt(form[k], 10) || 0) : (String(form[k]).trim() || null),
+        ]));
+        data.detalji = { ...det, homeGoals: clean(goals.home), awayGoals: clean(goals.away) };
+        const [row] = await dbAdminRequest("PATCH", match.id, password, data);
+        saveAdminPw(password);
+        onDone({ updated: row });
+      }
+    } catch (ex) {
+      setErr(ex.message);
+      setBusy(false);
+    }
+  };
+
+  const inputCls = "w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-yellow-500";
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-gray-900 border border-gray-700 rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto flex flex-col gap-3"
+      >
+        <h2 className="text-white font-black text-sm uppercase tracking-[0.15em]">
+          {isDelete ? "Obriši meč?" : "Ispravi meč"}
+        </h2>
+        <p className="text-gray-400 text-xs">
+          {match.home_tim} {match.home_golovi}–{match.away_golovi} {match.away_tim}
+          {isDelete && <><br /><span className="text-red-400">Brisanje je trajno i ne može da se vrati.</span></>}
+        </p>
+
+        {!isDelete && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              {EDIT_FIELDS.map(([k, label, type]) => (
+                <label key={k} className={`flex flex-col gap-1 text-[10px] uppercase tracking-widest text-gray-500 ${k === "mvp" ? "col-span-2" : ""}`}>
+                  {label}
+                  <input
+                    type={type}
+                    min={type === "number" ? 0 : undefined}
+                    value={form[k]}
+                    onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
+                    className={inputCls}
+                  />
+                </label>
+              ))}
+            </div>
+            {/* Golovi */}
+            {[["home", match.home_tim], ["away", match.away_tim]].map(([side, label]) => (
+              <div key={side} className="flex flex-col gap-1.5 border-t border-gray-800 pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-yellow-400">
+                    Golovi — {label}
+                  </span>
+                  <button type="button" onClick={() => addGoal(side)} disabled={!teamPlayers[side].length}
+                    className="px-2 py-1 bg-emerald-900/40 hover:bg-emerald-800/60 border border-emerald-700/50 text-emerald-300 text-[10px] font-bold rounded-md disabled:opacity-40">
+                    + Dodaj gol
+                  </button>
+                </div>
+                {goals[side].length === 0 && <p className="text-gray-700 text-[10px] italic">Nema golova</p>}
+                {goals[side].map((g, i) => (
+                  <div key={g.ts + "-" + i} className="flex items-center gap-1.5">
+                    <select value={g.playerId} onChange={(e) => setScorer(side, i, e.target.value)}
+                      className="flex-1 min-w-0 bg-gray-800 border border-gray-700 text-white rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-yellow-500">
+                      {!teamPlayers[side].some((p) => p.id === g.playerId) && (
+                        <option value={g.playerId}>{g.snapName || "— izaberi —"}</option>
+                      )}
+                      {teamPlayers[side].map((p) => (
+                        <option key={p.id} value={p.id}>{p.num ? `#${p.num} ` : ""}{p.name}</option>
+                      ))}
+                    </select>
+                    <select value={g.half} onChange={(e) => updateGoal(side, i, { half: Number(e.target.value) })}
+                      title="Poluvreme"
+                      className="bg-gray-800 border border-gray-700 text-white rounded-lg px-1 py-1.5 text-xs focus:outline-none focus:border-yellow-500">
+                      <option value={1}>P1</option>
+                      <option value={2}>P2</option>
+                    </select>
+                    <input type="number" min={0} value={g.clockMin} placeholder="min"
+                      onChange={(e) => updateGoal(side, i, { clockMin: e.target.value })}
+                      className="w-14 bg-gray-800 border border-gray-700 text-white rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-yellow-500" />
+                    <span className="text-gray-500 text-xs">'</span>
+                    <button type="button" onClick={() => removeGoal(side, i)} title="Obriši gol"
+                      className="px-2 py-1.5 bg-red-900/40 hover:bg-red-800/60 text-red-300 text-xs rounded-lg">
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+            <p className="text-gray-600 text-[10px]">Rezultat se sam ažurira po broju golova (možeš ga i ručno promeniti). Kartoni ostaju kakvi su.</p>
+          </>
+        )}
+
+        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-widest text-gray-500">
+          Admin lozinka
+          <input type="password" autoComplete="current-password" value={password}
+            onChange={(e) => setPassword(e.target.value)} className={inputCls} autoFocus={isDelete || !password} />
+        </label>
+
+        {err && <p className="text-red-400 text-xs">{err}</p>}
+
+        <div className="flex gap-2 justify-end mt-1">
+          <button type="button" onClick={onClose}
+            className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold rounded-lg">
+            Otkaži
+          </button>
+          <button type="submit" disabled={busy}
+            className={`px-4 py-2 text-xs font-black rounded-lg disabled:opacity-50 ${
+              isDelete ? "bg-red-600 hover:bg-red-500 text-white" : "bg-yellow-500 hover:bg-yellow-400 text-gray-950"
+            }`}>
+            {busy ? "..." : isDelete ? "Obriši" : "Sačuvaj"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function HistoryPage({ onBack }) {
   const [mecevi, setMecevi] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState("");
+  const [adminAction, setAdminAction] = useState(null); // { match, mode: "edit"|"delete" }
+
+  const handleAdminDone = ({ deleted, updated }) => {
+    if (deleted) {
+      setMecevi((list) => list.filter((m) => m.id !== deleted));
+      setSelected(null);
+    }
+    if (updated) {
+      setMecevi((list) => list.map((m) => (m.id === updated.id ? updated : m)));
+      setSelected(updated);
+    }
+    setAdminAction(null);
+  };
 
   useEffect(() => {
     dbFetch(100)
@@ -2044,9 +2260,37 @@ function HistoryPage({ onBack }) {
                 ))}
               </div>
             )}
+
+            {/* Admin akcije */}
+            {selected?.id === m.id && (
+              <div className="mt-4 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+                <button
+                  onClick={() => setAdminAction({ match: m, mode: "edit" })}
+                  className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold rounded-lg transition-all active:scale-95"
+                >
+                  ✏️ Ispravi
+                </button>
+                <button
+                  onClick={() => setAdminAction({ match: m, mode: "delete" })}
+                  className="px-3 py-1.5 bg-red-900/40 hover:bg-red-800/60 border border-red-700/50 text-red-300 text-xs font-bold rounded-lg transition-all active:scale-95"
+                >
+                  🗑 Obriši meč
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>
+
+      {adminAction && (
+        <MatchAdminModal
+          key={adminAction.match.id + adminAction.mode}
+          match={adminAction.match}
+          mode={adminAction.mode}
+          onDone={handleAdminDone}
+          onClose={() => setAdminAction(null)}
+        />
+      )}
     </div>
   );
 }

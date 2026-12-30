@@ -199,6 +199,18 @@ const leagueHalfSecs = (id) => {
   const lg = LEAGUES.find((l) => l.id === id);
   return lg?.halfMin ? lg.halfMin * 60 : DEFAULT_HALF_SECS;
 };
+// Minut događaja se uvek računa od pravog trajanja poluvremena (20/25 min),
+// bez obzira na to da li je sat ručno ispravljan.
+const eventTime = (halfSecs, secsLeft, half) => {
+  const elapsed = Math.max(0, halfSecs - secsLeft);
+  const minuteInHalf = Math.ceil(elapsed / 60) || 1;
+  return { elapsed, cumulativeMin: half === 1 ? minuteInHalf : Math.floor(halfSecs / 60) + minuteInHalf };
+};
+// Sačuvan meč iz starije verzije može imati trajanje pokvareno ručnom izmenom sata
+const validHalfSecs = (v) =>
+  LEAGUES.some((l) => l.halfMin * 60 === v) ? v : leagueHalfSecs(loadSelectedLeague());
+// Samo cifre; prazno polje je dozvoljeno dok se kuca
+const digits = (v, max) => v.replace(/\D/g, "").slice(0, max);
 const ROSTER_SIZE = 15;
 const HALF_LABELS = ["1. Poluvreme", "2. Poluvreme"];
 const pad2 = (n) => String(Math.max(0, n)).padStart(2, "0");
@@ -425,7 +437,9 @@ function PenaltyModal({ player, teamName, onScored, onMissed, onClose }) {
 
 // ── Edit Event Modal ──────────────────────────────────────────────────────────
 function EditEventModal({ event, players, allPlayers, type, onSave, onClose }) {
-  const [clockMin, setClockMin] = useState(event.clockMin);
+  const [clockMin, setClockMin] = useState(String(event.clockMin ?? ""));
+  const minute = parseInt(clockMin, 10);
+  const minuteOk = minute >= 1 && minute <= 120;
   const [playerId, setPlayerId] = useState(event.playerId);
   const activePlayers = allPlayers.filter((p) => p.num || p.name);
 
@@ -440,9 +454,10 @@ function EditEventModal({ event, players, allPlayers, type, onSave, onClose }) {
         <div>
           <label className="block text-[10px] uppercase tracking-widest text-gray-500 mb-1">Minut</label>
           <input
-            type="number" min={1} max={120}
+            type="text" inputMode="numeric"
             value={clockMin}
-            onChange={(e) => setClockMin(Math.max(1, parseInt(e.target.value) || 1))}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setClockMin(digits(e.target.value, 3))}
             className="w-full text-center text-2xl font-mono font-black text-yellow-400 bg-gray-800 border border-gray-700 rounded-xl p-2 focus:outline-none focus:border-yellow-500"
           />
         </div>
@@ -471,17 +486,18 @@ function EditEventModal({ event, players, allPlayers, type, onSave, onClose }) {
             Odustani
           </button>
           <button
+            disabled={!minuteOk}
             onClick={() => {
               const selectedPlayer = activePlayers.find((p) => p.id === playerId);
               onSave({
                 ...event,
-                clockMin,
+                clockMin: minute,
                 playerId,
                 snapNum: selectedPlayer?.num || event.snapNum,
                 snapName: selectedPlayer?.name || event.snapName,
               });
             }}
-            className="flex-1 py-2.5 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-gray-900 text-sm font-black transition-all active:scale-95"
+            className="flex-1 py-2.5 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-gray-900 text-sm font-black transition-all active:scale-95 disabled:opacity-40"
           >
             Sačuvaj
           </button>
@@ -1126,10 +1142,15 @@ function TeamPanel({
 }
 
 // ── Edit Clock Modal ──────────────────────────────────────────────────────────
-function EditClockModal({ currentSecs, onSave, onClose }) {
-  const [m, setM] = useState(Math.floor(currentSecs / 60));
-  const [s, setS] = useState(currentSecs % 60);
-  const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+function EditClockModal({ currentSecs, maxSecs, onSave, onClose }) {
+  const [m, setM] = useState(String(Math.floor(currentSecs / 60)));
+  const [s, setS] = useState(String(currentSecs % 60).padStart(2, "0"));
+  const total = (parseInt(m, 10) || 0) * 60 + (parseInt(s, 10) || 0);
+  const error =
+    m === "" && s === "" ? "Unesi vreme"
+    : (parseInt(s, 10) || 0) > 59 ? "Sekunde idu do 59"
+    : total > maxSecs ? `Poluvreme traje najviše ${maxSecs / 60} min`
+    : "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm">
@@ -1139,8 +1160,9 @@ function EditClockModal({ currentSecs, onSave, onClose }) {
           <div className="flex flex-col items-center gap-1">
             <span className="text-[10px] uppercase tracking-widest text-gray-500">Min</span>
             <input
-              type="number" min={0} max={99} value={m}
-              onChange={(e) => setM(clamp(parseInt(e.target.value) || 0, 0, 99))}
+              type="text" inputMode="numeric" value={m}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setM(digits(e.target.value, 2))}
               className="w-20 text-center text-4xl font-mono font-black text-yellow-400 bg-gray-800 border border-gray-700 rounded-xl p-2 focus:outline-none focus:border-yellow-500"
             />
           </div>
@@ -1148,17 +1170,19 @@ function EditClockModal({ currentSecs, onSave, onClose }) {
           <div className="flex flex-col items-center gap-1">
             <span className="text-[10px] uppercase tracking-widest text-gray-500">Sec</span>
             <input
-              type="number" min={0} max={59} value={s}
-              onChange={(e) => setS(clamp(parseInt(e.target.value) || 0, 0, 59))}
+              type="text" inputMode="numeric" value={s}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setS(digits(e.target.value, 2))}
               className="w-20 text-center text-4xl font-mono font-black text-yellow-400 bg-gray-800 border border-gray-700 rounded-xl p-2 focus:outline-none focus:border-yellow-500"
             />
           </div>
         </div>
+        {error && <p className="text-red-400 text-xs text-center">{error}</p>}
         <div className="flex gap-3 w-full mt-1">
           <button onClick={onClose} className="flex-1 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm font-semibold transition-all">
             Cancel
           </button>
-          <button onClick={() => onSave(m * 60 + s)} className="flex-1 py-2 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-gray-900 text-sm font-black transition-all">
+          <button disabled={!!error} onClick={() => onSave(total)} className="flex-1 py-2 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-gray-900 text-sm font-black transition-all disabled:opacity-40">
             Save
           </button>
         </div>
@@ -1765,8 +1789,8 @@ function HelpPage({ onBack }) {
       icon: "⏱",
       title: "Sat i vreme",
       items: [
-        "Podrazumevano vreme poluvremena je 20 minuta — sat odbrojava unazad.",
-        "Klikni '✏ Edit' da postaviš drugačije vreme (npr. 15 ili 25 minuta).",
+        "Poluvreme traje 20 minuta (IT LIGA) ili 25 minuta (MINIFUDBAL NIŠ) — sat odbrojava unazad.",
+        "Klikni '✏ Edit' da ispraviš preostalo vreme. Trajanje poluvremena i minuti golova se i dalje računaju od 20, odnosno 25 minuta.",
         "Dugme '▶ START' pokreće sat, '⏸ PAUSE' ga pauzira.",
         "Dugme '↺ Reset' vraća sat na početno vreme poluvremena.",
         "Sat nastavlja da radi i kada se ekran telefona zaključa.",
@@ -2306,7 +2330,7 @@ export default function Zapisnik() {
 
   const [running, setRunning] = useState(false);
   const [secs, setSecs] = useState(s?.secs ?? leagueHalfSecs(loadSelectedLeague()));
-  const [halfDuration, setHalfDuration] = useState(s?.halfDuration ?? leagueHalfSecs(loadSelectedLeague()));
+  const [halfDuration, setHalfDuration] = useState(() => validHalfSecs(s?.halfDuration));
   const [showEditClock, setShowEditClock] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfMsg, setPdfMsg] = useState("");
@@ -2372,14 +2396,16 @@ export default function Zapisnik() {
   }, [selectedLeague, leagueRefreshTick]);
 
   // Postavi trajanje poluvremena prema ligi (IT LIGA 20 min, MINIFUDBAL 25 min).
-  // Menja se samo dok meč nije počeo (1. poluvreme, sat nije pokretan), da se ne
+  // Menja se samo dok sat stoji u 1. poluvremenu i ništa nije zabeleženo, da se ne
   // poremeti vreme utakmice koja je u toku.
   const applyLeagueDuration = (id) => {
     const target = leagueHalfSecs(id);
-    const notStarted = !running && half === 1 && secs === halfDuration;
-    if (!notStarted || target === halfDuration) return;
+    const hasEvents = [homeGoals, awayGoals, homeCards, awayCards, homePenMisses, awayPenMisses]
+      .some((list) => list.length > 0) || !!homeTimeouts.h1 || !!awayTimeouts.h1;
+    if (running || half !== 1 || hasEvents || target === halfDuration) return;
     setHalfDuration(target);
-    setSecs(target);
+    // Ručno ispravljen sat ostaje kakav jeste; netaknut prelazi na novo trajanje
+    setSecs(secs === halfDuration ? target : Math.min(secs, target));
   };
 
   const chooseLeague = (id) => {
@@ -2468,16 +2494,19 @@ export default function Zapisnik() {
   }, [running]);
 
   const toggleTimer = () => { if (secs > 0) setRunning((r) => !r); };
+  // Ispravka sata menja samo preostalo vreme, ne i trajanje poluvremena
+  const saveClock = (newSecs) => {
+    startTimeRef.current = Date.now();
+    startSecsRef.current = newSecs;
+    setSecs(newSecs);
+    setShowEditClock(false);
+  };
   const resetTimer = () => { setRunning(false); setSecs(halfDuration); };
 
 
   // Goal recording
   const recordGoal = useCallback((side, player, extra = {}) => {
-    const elapsed = halfDurationRef.current - secsRef.current;
-    const minuteInHalf = Math.ceil(elapsed / 60) || 1;
-    const cumulativeMin = halfRef.current === 1
-      ? minuteInHalf
-      : Math.floor(halfDurationRef.current / 60) + minuteInHalf;
+    const { elapsed, cumulativeMin } = eventTime(halfDurationRef.current, secsRef.current, halfRef.current);
     const entry = {
       playerId: player.id,
       snapNum: player.num,
@@ -2497,11 +2526,7 @@ export default function Zapisnik() {
     if (scored) {
       recordGoal(side, player, { penalty: true });
     } else {
-      const elapsed = halfDurationRef.current - secsRef.current;
-      const minuteInHalf = Math.ceil(elapsed / 60) || 1;
-      const cumulativeMin = halfRef.current === 1
-        ? minuteInHalf
-        : Math.floor(halfDurationRef.current / 60) + minuteInHalf;
+      const { elapsed, cumulativeMin } = eventTime(halfDurationRef.current, secsRef.current, halfRef.current);
       const entry = {
         playerId: player.id, snapNum: player.num, snapName: player.name,
         clockMin: cumulativeMin, half: halfRef.current, elapsedSecs: elapsed, ts: Date.now(),
@@ -2518,11 +2543,7 @@ export default function Zapisnik() {
 
   // Card recording — auto red if 2nd yellow
   const recordCard = useCallback((side, player, type) => {
-    const elapsed = halfDurationRef.current - secsRef.current;
-    const minuteInHalf = Math.ceil(elapsed / 60) || 1;
-    const cumulativeMin = halfRef.current === 1
-      ? minuteInHalf
-      : Math.floor(halfDurationRef.current / 60) + minuteInHalf;
+    const { elapsed, cumulativeMin } = eventTime(halfDurationRef.current, secsRef.current, halfRef.current);
 
     const existingCards = side === "home" ? homeCards : awayCards;
     const playerYellows = existingCards.filter(
@@ -2576,11 +2597,7 @@ export default function Zapisnik() {
   };
 
   const recordTimeout = (side) => {
-    const elapsed = halfDurationRef.current - secsRef.current;
-    const minuteInHalf = Math.ceil(elapsed / 60) || 1;
-    const cumulativeMin = halfRef.current === 1
-      ? minuteInHalf
-      : Math.floor(halfDurationRef.current / 60) + minuteInHalf;
+    const { elapsed, cumulativeMin } = eventTime(halfDurationRef.current, secsRef.current, halfRef.current);
     const entry = { clockMin: cumulativeMin, elapsedSecs: elapsed, half: halfRef.current };
     const key = halfRef.current === 1 ? "h1" : "h2";
     if (side === "home") setHomeTimeouts((t) => ({ ...t, [key]: entry }));
@@ -3298,7 +3315,8 @@ export default function Zapisnik() {
       {showEditClock && (
         <EditClockModal
           currentSecs={secs}
-          onSave={(newSecs) => { setSecs(newSecs); setHalfDuration(newSecs); setShowEditClock(false); }}
+          maxSecs={halfDuration}
+          onSave={saveClock}
           onClose={() => setShowEditClock(false)}
         />
       )}
